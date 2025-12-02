@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Voice Translator App</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Use Inter font family -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d1117; /* Dark background */
+            color: #c9d1d9; /* Light text color */
+        }
+        /* Custom pulsing animation for the microphone button */
+        @keyframes pulse-red {
+            0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+            70% { box-shadow: 0 0 0 20px rgba(239, 68, 68, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+        .recording-pulse {
+            animation: pulse-red 1.5s infinite;
+        }
+        .text-area-glow {
+            transition: border-color 0.3s;
+        }
+        .text-area-glow:focus {
+            border-color: #2563eb;
+            box-shadow: 0 0 0 1px #2563eb;
+        }
+    </style>
+</head>
+<body>
+
+<div class="min-h-screen flex flex-col items-center p-4">
+
+    <!-- Header -->
+    <header class="w-full max-w-2xl text-center py-6">
+        <h1 class="text-3xl md:text-4xl font-extrabold text-blue-400">
+            Voice Translator
+        </h1>
+        <p class="text-gray-400 mt-2">Speak, and let me translate.</p>
+    </header>
+
+    <div id="app" class="w-full max-w-2xl bg-[#161b22] rounded-xl shadow-2xl p-6 space-y-6">
+
+        <!-- Language Selection -->
+        <div class="flex flex-col sm:flex-row justify-between space-y-4 sm:space-y-0 sm:space-x-4">
+            <!-- Source Language -->
+            <div class="flex-1">
+                <label for="sourceLang" class="block text-sm font-medium text-gray-300 mb-1">Source Language (Your Voice)</label>
+                <select id="sourceLang" class="w-full p-3 rounded-lg bg-[#0d1117] border border-gray-700 focus:ring-blue-500 focus:border-blue-500 text-gray-200">
+                </select>
+            </div>
+            <!-- Target Language -->
+            <div class="flex-1">
+                <label for="targetLang" class="block text-sm font-medium text-gray-300 mb-1">Target Language (Translation)</label>
+                <select id="targetLang" class="w-full p-3 rounded-lg bg-[#0d1117] border border-gray-700 focus:ring-blue-500 focus:border-blue-500 text-gray-200">
+                </select>
+            </div>
+        </div>
+
+        <!-- Transcription Area -->
+        <div>
+            <label class="block text-sm font-medium text-gray-300 mb-1">Your Speech (Transcription)</label>
+            <textarea id="transcriptionText" rows="5" readonly class="w-full p-4 rounded-lg bg-[#0d1117] border border-gray-700 text-gray-200 resize-none text-area-glow" placeholder="Press the microphone and start speaking..."></textarea>
+        </div>
+
+        <!-- Microphone Button -->
+        <div class="flex justify-center py-4">
+            <button id="micButton"
+                    class="w-20 h-20 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center transition duration-200 ease-in-out shadow-lg focus:outline-none focus:ring-4 focus:ring-blue-500 focus:ring-opacity-50">
+                <!-- Microphone Icon (Lucide Icon, inline SVG) -->
+                <svg id="micIcon" class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7v0m0 0a7 7 0 01-7-7v0m14 0h0m0 0a7 7 0 00-7-7v0m0 0a7 7 0 00-7 7v0m7 7v4m-4-4h8"></path>
+                </svg>
+            </button>
+        </div>
+
+        <!-- Status/Loading Area -->
+        <div id="statusMessage" class="text-center text-sm min-h-[1.5rem] text-yellow-400"></div>
+
+        <!-- Translation Area -->
+        <div>
+            <label class="block text-sm font-medium text-gray-300 mb-1">Translated Text</label>
+            <div id="translationText" class="w-full min-h-[10rem] p-4 rounded-lg bg-[#0d1117] border border-gray-700 text-green-300 whitespace-pre-wrap text-area-glow" placeholder="Translation will appear here...">Translation will appear here...</div>
+            <button id="copyButton" class="mt-2 text-xs px-3 py-1 bg-gray-700 hover:bg-gray-600 rounded-lg text-gray-300 transition duration-150" disabled>Copy Translation</button>
+        </div>
+
+    </div>
+</div>
+
+<script type="module">
+    // --- FIREBASE SETUP (Required boilerplate, though not used for persistence here) ---
+    // Note: This app does not use Firestore persistence but must include the boilerplate.
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    setLogLevel('error'); // Setting log level to suppress verbose warnings
+
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+    const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+    const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+    let auth, db;
+
+    async function initializeFirebase() {
+        try {
+            const app = initializeApp(firebaseConfig);
+            db = getFirestore(app);
+            auth = getAuth(app);
+
+            if (initialAuthToken) {
+                await signInWithCustomToken(auth, initialAuthToken);
+            } else {
+                await signInAnonymously(auth);
+            }
+            console.log("Firebase authentication successful.");
+
+        } catch (error) {
+            console.error("Firebase initialization failed:", error);
+            document.getElementById('statusMessage').textContent = 'Error: Failed to initialize Firebase/Auth.';
+        }
+    }
+    
+    // --- LANGUAGE DATA ---
+    const languages = [
+        { code: 'en-US', name: 'English (US)' },
+        { code: 'es-ES', name: 'Spanish (Spain)' },
+        { code: 'fr-FR', name: 'French (France)' },
+        { code: 'de-DE', name: 'German (Germany)' },
+        { code: 'it-IT', name: 'Italian (Italy)' },
+        { code: 'ja-JP', name: 'Japanese (Japan)' },
+        { code: 'ko-KR', name: 'Korean (South Korea)' },
+        { code: 'pt-BR', name: 'Portuguese (Brazil)' },
+        { code: 'zh-CN', name: 'Chinese (Mandarin)' },
+        { code: 'ru-RU', name: 'Russian (Russia)' },
+        { code: 'hi-IN', name: 'Hindi (India)' },
+    ];
+
+    // --- DOM Elements ---
+    const sourceLangSelect = document.getElementById('sourceLang');
+    const targetLangSelect = document.getElementById('targetLang');
+    const micButton = document.getElementById('micButton');
+    const transcriptionTextarea = document.getElementById('transcriptionText');
+    const translationDiv = document.getElementById('translationText');
+    const statusMessage = document.getElementById('statusMessage');
+    const copyButton = document.getElementById('copyButton');
+
+    // --- State Variables ---
+    let isRecording = false;
+    let recognition;
+    const apiKey = ""; // Canvas will provide this during runtime
+
+    // --- Utility Functions ---
+
+    /**
+     * Fills the language dropdowns with options.
+     */
+    function populateLanguageDropdowns() {
+        languages.forEach(lang => {
+            const option1 = document.createElement('option');
+            option1.value = lang.code;
+            option1.textContent = lang.name;
+            sourceLangSelect.appendChild(option1);
+
+            const option2 = document.createElement('option');
+            option2.value = lang.code;
+            option2.textContent = lang.name;
+            targetLangSelect.appendChild(option2);
+        });
+
+        // Set default values
+        sourceLangSelect.value = 'en-US';
+        targetLangSelect.value = 'es-ES';
+    }
+
+    /**
+     * Initializes the Web Speech API Recognition object.
+     */
+    function initializeRecognition() {
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+        if (!SpeechRecognition) {
+            statusMessage.textContent = "Error: Web Speech API is not supported in this browser. Please use Chrome or Edge.";
+            micButton.disabled = true;
+            micButton.classList.add('bg-gray-500', 'cursor-not-allowed');
+            return null;
+        }
+
+        recognition = new SpeechRecognition();
+        recognition.continuous = false; // Only get one result per speech segment
+        recognition.interimResults = true;
+        recognition.lang = sourceLangSelect.value;
+
+        recognition.onstart = () => {
+            isRecording = true;
+            statusMessage.textContent = 'Listening... Speak now!';
+            micButton.classList.remove('bg-blue-600', 'hover:bg-blue-700', 'focus:ring-blue-500');
+            micButton.classList.add('bg-red-600', 'hover:bg-red-700', 'recording-pulse', 'focus:ring-red-500');
+            transcriptionTextarea.value = ''; // Clear previous transcription
+            translationDiv.textContent = 'Translation will appear here...';
+            copyButton.disabled = true;
+        };
+
+        recognition.onresult = (event) => {
+            let interimTranscript = '';
+            let finalTranscript = '';
+
+            for (let i = event.resultIndex; i < event.results.length; ++i) {
+                const transcript = event.results[i][0].transcript;
+                if (event.results[i].isFinal) {
+                    finalTranscript += transcript;
+                } else {
+                    interimTranscript += transcript;
+                }
+            }
+            transcriptionTextarea.value = finalTranscript + interimTranscript;
+        };
+
+        recognition.onerror = (event) => {
+            isRecording = false;
+            statusMessage.textContent = `Error: ${event.error}. Click the microphone to try again.`;
+            micButton.classList.remove('bg-red-600', 'hover:bg-red-700', 'recording-pulse', 'focus:ring-red-500');
+            micButton.classList.add('bg-blue-600', 'hover:bg-blue-700', 'focus:ring-blue-500');
+            console.error('Speech recognition error:', event.error);
+        };
+
+        recognition.onend = () => {
+            isRecording = false;
+            micButton.classList.remove('bg-red-600', 'hover:bg-red-700', 'recording-pulse', 'focus:ring-red-500');
+            micButton.classList.add('bg-blue-600', 'hover:bg-blue-700', 'focus:ring-blue-500');
+            
+            const transcribedText = transcriptionTextarea.value.trim();
+            if (transcribedText) {
+                statusMessage.textContent = 'Transcription complete. Translating...';
+                translateText(transcribedText);
+            } else {
+                statusMessage.textContent = 'No speech detected. Please speak clearly.';
+                translationDiv.textContent = 'Translation will appear here...';
+            }
+        };
+
+        return recognition;
+    }
+
+    /**
+     * Handles the microphone button click.
+     */
+    function toggleRecording() {
+        if (!recognition) return;
+
+        if (isRecording) {
+            recognition.stop();
+        } else {
+            // Set language before starting
+            recognition.lang = sourceLangSelect.value;
+            recognition.start();
+        }
+    }
+
+    /**
+     * Calls the Gemini API to translate the transcribed text.
+     * @param {string} textToTranslate - The transcribed text.
+     */
+    async function translateText(textToTranslate) {
+        const sourceLang = sourceLangSelect.options[sourceLangSelect.selectedIndex].textContent.split('(')[0].trim();
+        const targetLang = targetLangSelect.options[targetLangSelect.selectedIndex].textContent.split('(')[0].trim();
+
+        translationDiv.textContent = '⏳ Translating...';
+        
+        const systemPrompt = "You are a professional language translation engine. Translate the provided user text accurately and concisely into the specified target language. Only return the translated text. Do not include any commentary, explanations, or formatting like quotes or bullet points.";
+        const userQuery = `Translate the following text from ${sourceLang} to ${targetLang}: "${textToTranslate}"`;
+
+        const payload = {
+            contents: [{ parts: [{ text: userQuery }] }],
+            // Using Google Search grounding for potentially better accuracy/context
+            tools: [{ "google_search": {} }], 
+            systemInstruction: {
+                parts: [{ text: systemPrompt }]
+            },
+        };
+
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+        
+        // Exponential backoff retry logic
+        const maxRetries = 3;
+        let lastError = null;
+
+        for (let attempt = 0; attempt < maxRetries; attempt++) {
+            try {
+                const response = await fetch(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+
+                const result = await response.json();
+                const candidate = result.candidates?.[0];
+
+                if (candidate && candidate.content?.parts?.[0]?.text) {
+                    let translatedText = candidate.content.parts[0].text.trim();
+                    
+                    // Clean up common model artifacts if they slip through
+                    if (translatedText.startsWith('"') && translatedText.endsWith('"')) {
+                        translatedText = translatedText.slice(1, -1).trim();
+                    }
+
+                    translationDiv.textContent = translatedText;
+                    statusMessage.textContent = 'Translation finished.';
+                    copyButton.disabled = false;
+                    return; // Success, exit function
+                } else {
+                    throw new Error("API response was empty or malformed.");
+                }
+
+            } catch (error) {
+                lastError = error;
+                console.error(`Translation attempt ${attempt + 1} failed:`, error);
+                if (attempt < maxRetries - 1) {
+                    const delay = Math.pow(2, attempt) * 1000;
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                }
+            }
+        }
+
+        // If all attempts fail
+        translationDiv.textContent = '❌ Translation Failed';
+        statusMessage.textContent = `Error: Could not complete translation after multiple attempts. ${lastError?.message || 'Check console for details.'}`;
+        copyButton.disabled = true;
+    }
+
+    /**
+     * Copies the translated text to the clipboard.
+     */
+    function copyToClipboard() {
+        const text = translationDiv.textContent;
+        // Use execCommand for better cross-browser compatibility in iframes
+        const tempTextArea = document.createElement('textarea');
+        tempTextArea.value = text;
+        document.body.appendChild(tempTextArea);
+        tempTextArea.select();
+        try {
+            document.execCommand('copy');
+            copyButton.textContent = 'Copied!';
+            setTimeout(() => { copyButton.textContent = 'Copy Translation'; }, 2000);
+        } catch (err) {
+            console.error('Failed to copy text: ', err);
+            copyButton.textContent = 'Failed to copy!';
+        }
+        document.body.removeChild(tempTextArea);
+    }
+
+
+    // --- Initialization ---
+
+    window.onload = async function() {
+        populateLanguageDropdowns();
+        await initializeFirebase(); // Initialize Firebase (for auth context)
+        recognition = initializeRecognition(); // Initialize Speech API
+
+        if (recognition) {
+            micButton.addEventListener('click', toggleRecording);
+            copyButton.addEventListener('click', copyToClipboard);
+
+            // Update recognition language when the source language dropdown changes
+            sourceLangSelect.addEventListener('change', () => {
+                if (!isRecording) {
+                    recognition.lang = sourceLangSelect.value;
+                    statusMessage.textContent = `Voice recognition set to ${sourceLangSelect.options[sourceLangSelect.selectedIndex].textContent}.`;
+                } else {
+                    statusMessage.textContent = 'Please stop recording before changing the source language.';
+                }
+            });
+
+            // Initial status message
+            statusMessage.textContent = 'Click the microphone to start speaking.';
+            translationDiv.textContent = 'Translation will appear here...';
+        }
+    };
+</script>
+</body>
+</html>
